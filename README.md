@@ -6,14 +6,18 @@
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)](https://www.python.org/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green)](LICENSE)
 [![GitHub Marketplace](https://img.shields.io/badge/GitHub%20Marketplace-Aegis%20DQ-blueviolet?logo=github)](https://github.com/marketplace/actions/aegis-dq)
+[![Glama](https://img.shields.io/badge/MCP-Glama.ai-orange)](https://glama.ai/mcp/servers/aegis-dq/aegis-dq)
 [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/aegis-dq/aegis-dq/blob/main/notebooks/quickstart.ipynb)
 
-**The open-source agentic data quality framework.** Validate data contracts, diagnose failures with LLM root-cause analysis, and auto-generate SQL remediation — all in a single CI step or Python call.
+**The open-source agentic data quality framework.** Point it at your policy docs and warehouse — it generates rules, validates your data, diagnoses every failure with LLM root-cause analysis, and proposes SQL fixes. Run from the CLI, Airflow, GitHub Actions, or conversationally via Hermes.
+
+Real-world result: **12 AML policy docs → 55 rules generated → 11 BSA/OFAC violations detected → all diagnosed → $0.01 total LLM cost.**
 
 - **31 rule types** — completeness, uniqueness, validity, referential integrity, statistical, ML anomaly detection
 - **6 warehouse adapters** — DuckDB, Postgres/Redshift, BigQuery, Databricks, AWS Athena, Snowflake
 - **Pluggable LLMs** — Anthropic Claude, OpenAI, Ollama (local), AWS Bedrock
 - **Agentic pipeline** — plan → parallel validation → LLM diagnose → RCA → SQL remediate → report
+- **Hermes + MCP** — run full pipelines conversationally; listed on [Glama.ai](https://glama.ai/mcp/servers/aegis-dq/aegis-dq)
 
 ---
 
@@ -128,6 +132,67 @@ Remediation SQL (LLM-generated)
 
 ---
 
+## Hermes integration — conversational data quality
+
+Aegis DQ integrates with [Hermes](https://github.com/nousresearch/hermes-agent) via MCP. Point Hermes at your context and your warehouse — it handles the rest.
+
+```
+You (Hermes chat)
+     │
+     ▼
+Hermes — memory, scheduling, multi-channel delivery
+     │  MCP
+     ▼
+Aegis DQ — rules engine, LLM diagnosis, audit trail
+     │
+     ▼
+Your warehouse + Your LLM
+```
+
+**Setup (2 steps):**
+
+```bash
+pip install aegis-dq
+```
+
+Add to `~/.hermes/config.yaml`:
+
+```yaml
+mcp_servers:
+  aegis:
+    command: aegis
+    args: [mcp]
+    env:
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY}"
+```
+
+**Define a pipeline manifest once:**
+
+```yaml
+# pipeline.yaml
+name: orders-dq
+rules: ./rules.yaml
+database: ./warehouse.duckdb
+kb:
+  - ./policy.md     # business rules, SLAs, compliance docs
+  - ./schema.md
+goal: |
+  Run all rules. For every failure explain the business impact,
+  likely root cause, and a concrete remediation step.
+```
+
+**Then just ask:**
+
+```
+Load the pipeline at pipeline.yaml and run it.
+```
+
+Hermes calls `load_pipeline` → `run_validation` → returns a structured report. No flags, no re-explaining context on every run.
+
+Full setup guide: [aegis-dq.dev/integrations/hermes](https://aegis-dq.dev/integrations/hermes) · MCP listing: [glama.ai/mcp/servers/aegis-dq/aegis-dq](https://glama.ai/mcp/servers/aegis-dq/aegis-dq)
+
+---
+
 ## Why Aegis?
 
 | | Aegis DQ | Great Expectations / Soda | Monte Carlo / Anomalo |
@@ -159,14 +224,20 @@ pip install aegis-dq
 | `aegis-dq[rest]` | REST API server (FastAPI + uvicorn) |
 | `aegis-dq[openai]` | OpenAI LLM provider |
 | `aegis-dq[airflow]` | Airflow `AegisOperator` |
-| `aegis-dq[mcp]` | MCP server for Claude Desktop |
+| `aegis-dq[mcp]` | MCP server for Hermes, Claude Desktop, and any MCP-compatible agent |
 | `aegis-dq[ml]` | scikit-learn anomaly detection |
 
 ---
 
 ## 5-minute quickstart
 
-Seed a demo DuckDB database:
+**Step 1 — Install**
+
+```bash
+pip install aegis-dq
+```
+
+**Step 2 — Seed a demo database**
 
 ```python
 import duckdb
@@ -183,16 +254,27 @@ con.execute("UPDATE orders SET revenue = -5.00 WHERE order_id % 500 = 0")
 con.close()
 ```
 
-Generate a starter rules file and run:
+**Step 3 — Generate rules from your schema (no hand-writing)**
 
 ```bash
-aegis init
-
 export ANTHROPIC_API_KEY=sk-ant-...
+
+# Generate rules from table schema alone
+aegis generate orders --db demo.db --output rules.yaml
+
+# Or point it at a policy doc and get business validation rules too
+aegis generate orders --db demo.db --kb docs/orders_policy.md --output rules.yaml
+```
+
+The LLM introspects your schema and generates `not_null`, `accepted_values`, `between`, and `custom_sql` rules automatically. Generated rules are stamped `status: draft` — review and promote to `active`.
+
+**Step 4 — Run**
+
+```bash
 aegis run rules.yaml --db demo.db
 ```
 
-Run without an API key (validation only, no LLM diagnosis):
+Run without an API key (pass/fail only, no LLM diagnosis):
 
 ```bash
 aegis run rules.yaml --db demo.db --no-llm
@@ -347,7 +429,7 @@ aegis run rules.yaml --llm bedrock --llm-model amazon.nova-pro-v1:0
 | GitHub Action | CI/CD gate — fails the job when rules fail |
 | `aegis-dq[rest]` | REST API server — `aegis serve` |
 | `aegis-dq[airflow]` | `AegisOperator` — drop-in Airflow task |
-| `aegis-dq[mcp]` | MCP server for Claude Desktop / tool use |
+| `aegis-dq[mcp]` | MCP server for Hermes, Claude Desktop, Cursor, and any MCP-compatible agent |
 | `aegis dbt generate` | Convert dbt `manifest.json` to Aegis rules |
 
 ---
@@ -364,7 +446,7 @@ aegis run rules.yaml --llm bedrock --llm-model amazon.nova-pro-v1:0
 | `aegis audit trajectory <run-id>` | Inspect the LLM decision trail for a past run |
 | `aegis audit search <query>` | Full-text search across audit logs |
 | `aegis dbt generate <manifest>` | Convert a dbt manifest to Aegis rules |
-| `aegis mcp serve` | Start the MCP server for Claude Desktop |
+| `aegis mcp` | Start the MCP server for Hermes, Claude Desktop, or any MCP client |
 
 **`aegis run` flags:**
 
